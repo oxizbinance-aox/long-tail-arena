@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LONG TAIL ARENA — Play the Market</title>
+<style>
+:root{color-scheme:dark;--bg:#07090f;--panel:#101623;--panel2:#151e30;--line:#23314d;--text:#eef3ff;--muted:#93a4c4;--up:#2ee6a8;--down:#ff7a90;--gold:#ffd166;--violet:#8b7cff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#2a1e5c55,transparent),radial-gradient(800px 400px at 0% 110%,#063b2e55,transparent),var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}
+h1{margin:0;font-size:40px;letter-spacing:.5px}h1 span{background:linear-gradient(90deg,var(--up),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);margin:4px 0 0}.badge{border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;color:var(--gold)}
+.hud{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:22px 0}
+.stat{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.stat b{font-size:28px;display:block}.stat span{color:var(--muted);font-size:13px}
+#timer.warn{color:var(--down)}#shock{display:none;background:linear-gradient(90deg,#5c1e2e,#3a1650);border:1px solid var(--down);border-radius:14px;padding:12px 16px;margin-bottom:16px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:14px}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:16px;transition:transform .15s,border-color .15s}
+.card:hover{transform:translateY(-2px);border-color:var(--violet)}
+.card header{display:flex;justify-content:space-between;align-items:start}
+.sym{font-size:22px;font-weight:800}.name{color:var(--muted);font-size:13px}
+.score{text-align:right}.score b{font-size:22px;color:var(--gold)}.score span{display:block;color:var(--muted);font-size:11px}
+.price{font-size:24px;font-weight:700;margin:8px 0 2px}.chg{font-weight:700}.up{color:var(--up)}.down{color:var(--down)}
+canvas{width:100%;height:44px;display:block;margin:8px 0}
+.pos{color:var(--muted);font-size:13px;min-height:20px}
+.row{display:flex;gap:8px;margin-top:10px}
+button{flex:1;border:0;border-radius:12px;padding:11px;font-weight:800;cursor:pointer;font-size:15px}
+.buy{background:var(--up);color:#04241a}.sell{background:#2a1830;color:var(--down);border:1px solid var(--down)}
+button:disabled{opacity:.35;cursor:not-allowed}
+#start{background:linear-gradient(90deg,var(--up),var(--violet));color:#0a0f1e;padding:14px 28px;border-radius:14px;font-size:17px;flex:none}
+#end{display:none;text-align:center;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--gold);border-radius:20px;padding:28px;margin-top:22px}
+#end b{font-size:44px;display:block;color:var(--gold)}
+footer{color:var(--muted);font-size:13px;margin-top:26px}
+</style></head><body><main>
+<header><div><h1>LONG TAIL <span>ARENA</span></h1>
+<p class="sub">90-second paper-trading arena on Solana long-tail tokens. Play credits only — no real money.</p></div>
+<span class="badge" id="feedBadge">Solana Blitz v11 · loading live board…</span></header>
+
+<div class="hud">
+<div class="stat"><b id="timer">90</b><span>seconds left</span></div>
+<div class="stat"><b id="credits">10,000</b><span>play credits</span></div>
+<div class="stat"><b id="worth">10,000</b><span>net worth</span></div>
+<div class="stat"><b id="pnl">0</b><span>P&amp;L</span></div>
+<div class="stat"><b id="combo">×0</b><span>combo streak</span></div>
+</div>
+<div id="shock"></div>
+<div style="margin-bottom:18px"><button id="start">▶ Start round</button>
+<span class="sub" id="hint"> One tap = 1,000 credits. Watch for the VRF market shock.</span></div>
+<div class="grid" id="board"></div>
+<div id="end"><span>FINAL SCORE</span><b id="final">0</b><p class="sub" id="finalSub"></p>
+<button id="again" class="buy" style="flex:none;padding:12px 26px">Play again</button></div>
+<footer>Trades settle gaslessly on a MagicBlock Ephemeral Rollup via session key (devnet);
+the market shock is drawn from MagicBlock VRF; final score commits back to Solana devnet.
+Token board + scores from the Long Tail CoinGecko pipeline. Paper trading only.</footer>
+</main>
+<script type="module">
+import { newRound, tick, buy, sell, netWorth, finalScore, START_CREDITS } from "./logic.js";
+import { loadBoard } from "./feed.js";
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Math.round(n).toLocaleString("en-US");
+const fmtPrice = (p) => p >= 1 ? p.toFixed(2) : p >= 0.01 ? p.toFixed(4) : p.toExponential(2);
+let board = null, live = false;
+let s = newRound((Math.random() * 1e9) | 0), timer = null, running = false;
+
+function spark(cv, hist, up) {
+  const c = cv.getContext("2d"), w = cv.width = cv.offsetWidth * 2, h = cv.height = 88;
+  const min = Math.min(...hist), max = Math.max(...hist), rg = (max - min) || 1;
+  c.strokeStyle = up ? "#2ee6a8" : "#ff7a90"; c.lineWidth = 3; c.beginPath();
+  hist.forEach((p, i) => { const x = i / Math.max(hist.length - 1, 1) * w, y = h - 6 - (p - min) / rg * (h - 12); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.stroke();
+}
+function render() {
+  $("timer").textContent = s.t; $("timer").className = s.t <= 10 ? "warn" : "";
+  $("credits").textContent = fmt(s.credits);
+  const w = netWorth(s); $("worth").textContent = fmt(w);
+  const pnl = w - START_CREDITS; $("pnl").textContent = (pnl >= 0 ? "+" : "") + fmt(pnl);
+  $("pnl").className = pnl >= 0 ? "up" : "down";
+  $("combo").textContent = "×" + s.combo;
+  $("board").innerHTML = s.tokens.map((t) => {
+    const chg = (t.price / t.open - 1) * 100, pos = s.positions[t.symbol];
+    const posTxt = pos ? `Holding ${fmt(pos.qty)} · cost ${fmt(pos.cost)} · now ${fmt(pos.qty * t.price)}` : "No position";
+    return `<div class="card"><header><div><div class="sym">${t.symbol}</div><div class="name">${t.name}</div></div>
+    <div class="score"><b>${t.score}</b><span>LONG TAIL SCORE</span></div></header>
+    <div class="price">$${fmtPrice(t.price)} <span class="chg ${chg >= 0 ? "up" : "down"}">${chg >= 0 ? "+" : ""}${chg.toFixed(1)}%</span></div>
+    <canvas data-sym="${t.symbol}"></canvas><div class="pos">${posTxt}</div>
+    <div class="row"><button class="buy" data-buy="${t.symbol}" ${!running || s.done ? "disabled" : ""}>BUY 1k</button>
+    <button class="sell" data-sell="${t.symbol}" ${!running || !pos ? "disabled" : ""}>SELL ALL</button></div></div>`;
+  }).join("");
+  document.querySelectorAll("canvas").forEach((cv) => {
+    const t = s.tokens.find((x) => x.symbol === cv.dataset.sym); spark(cv, t.hist, t.price >= t.open);
+  });
+  document.querySelectorAll("[data-buy]").forEach((b) => b.onclick = () => { buy(s, b.dataset.buy); render(); });
+  document.querySelectorAll("[data-sell]").forEach((b) => b.onclick = () => { sell(s, b.dataset.sell); render(); });
+}
+function start() {
+  s = newRound((Math.random() * 1e9) | 0, board ?? undefined); running = true;
+  $("end").style.display = "none"; $("shock").style.display = "none"; $("start").disabled = true;
+  clearInterval(timer);
+  timer = setInterval(() => {
+    const was = s.shocked; tick(s);
+    if (!was && s.shocked) {
+      const el = $("shock"); el.style.display = "block";
+      el.textContent = `⚡ MARKET SHOCK — ${s.shockSymbol} ${s.shockPct >= 0 ? "pumps" : "dumps"} ${Math.abs(s.shockPct * 100).toFixed(0)}% (VRF-drawn)`;
+    }
+    render();
+    if (s.done) {
+      clearInterval(timer); running = false; $("start").disabled = false;
+      $("final").textContent = fmt(finalScore(s));
+      $("finalSub").textContent = `Net worth ${fmt(netWorth(s))} · ${s.trades} trades · best combo ×${s.bestCombo} · score commits to devnet`;
+      $("end").style.display = "block"; render();
+    }
+  }, 1000);
+  render();
+}
+$("start").onclick = start; $("again").onclick = start; render();
+loadBoard().then(({ tokens, live: isLive }) => {
+  board = tokens; live = isLive;
+  $("feedBadge").textContent = isLive
+    ? "● LIVE board · Solana trending pools (GeckoTerminal)"
+    : "○ DEMO board · live feed unreachable";
+  if (!running) { s = newRound((Math.random() * 1e9) | 0, board); render(); }
+});
+</script></body></html>
